@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>🗽 NY FLIGHT SIM</title>
+<style>
+  body{margin:0;overflow:hidden;background:#000;font-family:"Segoe UI",sans-serif;}
+  /* ===== コックピット ===== */
+  #cockpit{position:fixed;inset:0;pointer-events:none;z-index:5;}
+  #frame{position:absolute;inset:0;
+    box-shadow:inset 0 0 180px 60px rgba(0,0,0,.95);}
+  .pillar{position:absolute;top:0;width:14%;height:100%;
+    background:linear-gradient(90deg,#151a20,#2a323c 60%,#151a20);}
+  .pillar.l{left:-6%;transform:skewX(14deg);}
+  .pillar.r{right:-6%;transform:skewX(-14deg);}
+  #dash{position:absolute;bottom:0;left:0;right:0;height:26%;
+    background:linear-gradient(180deg,#232a33,#0d1116 70%);
+    border-top:6px solid #39424e;border-radius:60% 60% 0 0/18% 18% 0 0;}
+  /* ===== HUD計器 ===== */
+  #hud{position:fixed;bottom:2%;left:50%;transform:translateX(-50%);
+    display:flex;gap:30px;z-index:6;pointer-events:none;}
+  .gauge{width:110px;height:110px;background:radial-gradient(circle at 35% 30%,#1c2733,#05080c 75%);
+    border-radius:50%;border:4px solid #46525f;box-shadow:0 0 12px #000,inset 0 0 18px #000;
+    color:#9fdcff;display:flex;flex-direction:column;align-items:center;justify-content:center;}
+  .gauge b{font-size:24px;text-shadow:0 0 8px #4fc3ff;}
+  .gauge span{font-size:10px;letter-spacing:2px;color:#7f95a8;}
+  #horizonBox{width:130px;height:130px;border-radius:50%;overflow:hidden;
+    border:4px solid #46525f;position:relative;box-shadow:0 0 12px #000;}
+  #horizonInner{position:absolute;width:260px;height:260px;left:-65px;top:-65px;
+    background:linear-gradient(180deg,#3fa9f5 0 50%,#8a5a2b 50% 100%);}
+  #horizonInner:after{content:"";position:absolute;left:0;right:0;top:50%;height:2px;background:#fff;}
+  #hmark{position:absolute;left:50%;top:50%;width:60px;height:2px;background:#ffd54f;
+    transform:translate(-50%,-50%);box-shadow:0 0 6px #ffd54f;}
+  #msg{position:fixed;top:12px;left:50%;transform:translateX(-50%);color:#ffe9c7;
+    background:rgba(0,0,0,.55);padding:8px 22px;border-radius:18px;font-size:13px;z-index:7;}
+</style>
+</head>
+<body>
+<div id="cockpit">
+  <div class="pillar l"></div><div class="pillar r"></div>
+  <div id="frame"></div><div id="dash"></div>
+</div>
+<div id="hud">
+  <div class="gauge"><b id="spd">0</b><span>KNOTS</span></div>
+  <div id="horizonBox"><div id="horizonInner"></div><div id="hmark"></div></div>
+  <div class="gauge"><b id="alt">0</b><span>ALT ft</span></div>
+  <div class="gauge"><b id="hdg">0</b><span>HDG</span></div>
+</div>
+<div id="msg">🛫 ↑↓:ピッチ ←→:ロール Q/E:ヨー W/S:スロットル — 夕暮れのマンハッタンへ</div>
+
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script>
+const scene=new THREE.Scene();
+scene.fog=new THREE.Fog(0xf2a06a,900,6500);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,1,20000);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+document.body.prepend(renderer.domElement);
+
+/* ================= 空:夕焼けドーム ================= */
+{
+  const cv=document.createElement('canvas');cv.width=16;cv.height=256;
+  const g=cv.getContext('2d');
+  const grad=g.createLinearGradient(0,0,0,256);
+  grad.addColorStop(0,'#1a2b5e');grad.addColorStop(.45,'#7a4f8f');
+  grad.addColorStop(.7,'#e8734a');grad.addColorStop(.85,'#ffb347');grad.addColorStop(1,'#ffe0a3');
+  g.fillStyle=grad;g.fillRect(0,0,16,256);
+  const tex=new THREE.CanvasTexture(cv);
+  const sky=new THREE.Mesh(new THREE.SphereGeometry(9000,32,15),
+    new THREE.MeshBasicMaterial({map:tex,side:THREE.BackSide}));
+  scene.add(sky);
+}
+// 太陽
+const sun=new THREE.Mesh(new THREE.SphereGeometry(220,16,16),
+  new THREE.MeshBasicMaterial({color:0xffdd99,fog:false}));
+sun.position.set(-4500,600,-6000);scene.add(sun);
+
+const sunLight=new THREE.DirectionalLight(0xffb070,1.4);
+sunLight.position.set(-1,0.35,-0.8);scene.add(sunLight);
+scene.add(new THREE.AmbientLight(0x445577,0.9));
+
+/* ================= 水面(ハドソン&イースト川) ================= */
+const water=new THREE.Mesh(new THREE.PlaneGeometry(20000,20000),
+  new THREE.MeshStandardMaterial({color:0x18344a,metalness:.9,roughness:.35}));
+water.rotation.x=-Math.PI/2;water.position.y=-2;scene.add(water);
+// 夕日の反射帯
+const glow=new THREE.Mesh(new THREE.PlaneGeometry(500,7000),
+  new THREE.MeshBasicMaterial({color:0xff9a4d,transparent:true,opacity:.25}));
+glow.rotation.x=-Math.PI/2;glow.position.set(-2600,-1,-2000);scene.add(glow);
+
+/* ================= マンハッタン島 ================= */
+const island=new THREE.Mesh(new THREE.BoxGeometry(2200,8,7000),
+  new THREE.MeshStandardMaterial({color:0x3a3f45,roughness:.95}));
+island.position.set(0,2,0);scene.add(island);
+
+/* ============ 窓テクスチャ工場(ここがビジュの本体) ============ */
+function windowTexture(litRatio,tint){
+  const cv=document.createElement('canvas');cv.width=128;cv.height=256;
+  const g=cv.getContext('2d');
+  g.fillStyle=tint;g.fillRect(0,0,128,256);
+  // 縦の陰影(壁の立体感)
+  const sh=g.createLinearGradient(0,0,128,0);
+  sh.addColorStop(0,'rgba(0,0,0,.35)');sh.addColorStop(.5,'rgba(255,255,255,.06)');sh.addColorStop(1,'rgba(0,0,0,.35)');
+  g.fillStyle=sh;g.fillRect(0,0,128,256);
+  for(let y=6;y<250;y+=12){
+    for(let x=6;x<122;x+=12){
+      if(Math.random()<litRatio){ // 灯りのついた窓
+        const warm=Math.random()<.8;
+        g.fillStyle=warm?`rgba(255,${190+Math.random()*40|0},${90+Math.random()*60|0},.95)`
+                        :'rgba(180,220,255,.9)';
+        g.fillRect(x,y,8,7);
+        g.fillStyle='rgba(255,255,255,.5)';g.fillRect(x+1,y+1,3,2);
+      }else{ // 消灯窓(夕空を反射)
+        g.fillStyle=`rgba(${60+Math.random()*30|0},${50+Math.random()*25|0},${70+Math.random()*30|0},.9)`;
+        g.fillRect(x,y,8,7);
+      }
+    }
+  }
+  const t=new THREE.CanvasTexture(cv);
+  t.anisotropy=4;return t;
+}
+const facades=[
+  windowTexture(.45,'#2b2f38'),windowTexture(.3,'#3a3026'),
+  windowTexture(.55,'#23272e'),windowTexture(.35,'#33383f'),
+  windowTexture(.5,'#2e2a33')
+];
+const roofMat=new THREE.MeshStandardMaterial({color:0x1c1f24,roughness:.9});
+
+function makeBuilding(w,h,d){
+  const mats=[];
+  const tex=facades[Math.random()*facades.length|0].clone();
+  tex.needsUpdate=true;
+  tex.repeat.set(Math.max(1,Math.round(w/22)),Math.max(1,Math.round(h/28)));
+  const wall=new THREE.MeshStandardMaterial({map:tex,roughness:.7,metalness:.15});
+  // side順: +x,-x,+y,-y,+z,-z
+  return new THREE.Mesh(new THREE.BoxGeometry(w,h,d),[wall,wall,roofMat,roofMat,wall,wall]);
+}
+
+/* ============ 街並み生成(ミッドタウン&ダウンタウン高層) ============ */
+const cityR=[];
+for(let gz=-3300;gz<3300;gz+=170){
+  for(let gx=-1000;gx<1000;gx+=150){
+    // セントラルパーク(北側の緑地)は建てない
+    if(gz<-1400&&gz>-2700&&gx>-450&&gx<450)continue;
+    if(Math.random()<.12)continue;
+    // 地区ごとの高さ:ミッドタウン(-800〜200)とダウンタウン(2200〜3000)が高層
+    let base=40+Math.random()*60;
+    if(gz>-800&&gz<200)base=120+Math.random()*280;
+    if(gz>2200)base=100+Math.random()*260;
+    const w=60+Math.random()*70,d=60+Math.random()*70,h=base;
+    const b=makeBuilding(w,h,d);
+    b.position.set(gx+Math.random()*30,h/2+6,gz+Math.random()*30);
+    scene.add(b);cityR.push(b);
+  }
+}
+/* ---- ランドマーク:エンパイアステート風 ---- */
+{
+  const grp=new THREE.Group();
+  const t1=makeBuilding(160,300,160);t1.position.y=150;grp.add(t1);
+  const t2=makeBuilding(110,140,110);t2.position.y=370;grp.add(t2);
+  const t3=makeBuilding(60,90,60);t3.position.y=485;grp.add(t3);
+  const spire=new THREE.Mesh(new THREE.CylinderGeometry(3,8,110,8),
+    new THREE.MeshStandardMaterial({color:0xbfc9d4,metalness:.8,roughness:.3}));
+  spire.position.y=585;grp.add(spire);
+  const beacon=new THREE.PointLight(0xff4444,2,600);beacon.position.y=645;grp.add(beacon);
+  grp.position.set(60,6,-350);scene.add(grp);
+}
+/* ---- ワンWTC風(ダウンタウン) ---- */
+{
+  const g=new THREE.CylinderGeometry(55,95,420,4,1);
+  const glass=new THREE.MeshStandardMaterial({color:0x9db8cc,metalness:.95,roughness:.1});
+  const wtc=new THREE.Mesh(g,glass);wtc.rotation.y=Math.PI/4;
+  wtc.position.set(-100,216,2750);scene.add(wtc);
+  const sp=new THREE.Mesh(new THREE.CylinderGeometry(2,5,130,6),glass);
+  sp.position.set(-100,490,2750);scene.add(sp);
+}
+/* ---- 自由の女神(超ミニマル) ---- */
+{
+  const green=new THREE.MeshStandardMaterial({color:0x4e9b7f,roughness:.6});
+  const s=new THREE.Group();
+  const base=new THREE.Mesh(new THREE.BoxGeometry(60,70,60),new THREE.MeshStandardMaterial({color:0x8a7d6a}));
+  base.position.y=35;s.add(base);
+  const body=new THREE.Mesh(new THREE.CylinderGeometry(14,20,90,8),green);body.position.y=115;s.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(10,8,8),green);head.position.y=170;s.add(head);
+  const arm=new THREE.Mesh(new THREE.CylinderGeometry(4,4,55,6),green);
+  arm.position.set(14,185,0);arm.rotation.z=-.4;s.add(arm);
+  const torch=new THREE.PointLight(0xffcc66,3,300);torch.position.set(26,215,0);s.add(torch);
+  const flame=new THREE.Mesh(new THREE.SphereGeometry(6,6,6),
+    new THREE.MeshBasicMaterial({color:0xffdd88}));flame.position.set(26,212,0);s.add(flame);
+  s.position.set(-900,0,3900);scene.add(s);
+}
+/* ---- セントラルパーク ---- */
+{
+  const park=new THREE.Mesh(new THREE.BoxGeometry(880,4,1280),
+    new THREE.MeshStandardMaterial({color:0x2e5e34,roughness:1}));
+  park.position.set(0,8,-2050);scene.add(park);
+  const pond=new THREE.Mesh(new THREE.CircleGeometry(140,24),
+    new THREE.MeshStandardMaterial({color:0x1d4a5e,metalness:.8,roughness:.3}));
+  pond.rotation.x=-Math.PI/2;pond.position.set(80,10.5,-2100);scene.add(pond);
+  const tree=new THREE.Mesh(new THREE.SphereGeometry(16,6,6),
+    new THREE.MeshStandardMaterial({color:0x244d28}));
+  for(let i=0;i<80;i++){
+    const t=tree.clone();
+    t.position.set(-380+Math.random()*760,18,-2650+Math.random()*1180);
+    t.scale.setScalar(.7+Math.random()*1.4);scene.add(t);
+  }
+}
+/* ---- ブルックリン橋風 ---- */
+{
+  const mat=new THREE.MeshStandardMaterial({color:0x555c66});
+  const deck=new THREE.Mesh(new THREE.BoxGeometry(900,10,50),mat);
+  deck.position.set(1550,60,2500);scene.add(deck);
+  for(const dx of[-250,250]){
+    const tower=new THREE.Mesh(new THREE.BoxGeometry(30,190,60),mat);
+    tower.position.set(1550+dx,95,2500);scene.add(tower);
+  }
+}
+
+/* ================= 飛行機(自機・見えないが機体感のため翼端灯) ================= */
+const plane=new THREE.Object3D();
+plane.position.set(-2800,500,-1500);
+plane.rotation.y=-Math.PI/2.4;
+scene.add(plane);
+plane.add(camera);
+// 翼端灯(視界の端でチカチカ)
+const navL=new THREE.PointLight(0xff3333,0,50);navL.position.set(-40,-8,0);plane.add(navL);
+const navR=new THREE.PointLight(0x33ff33,0,50);navR.position.set(40,-8,0);plane.add(navR);
+
+/* ================= 操縦 ================= */
+const keys={};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.startsWith('Arrow'))e.preventDefault();});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let speed=2.2, pitch=0, roll=0;
+
+function fly(){
+  // 入力
+  if(keys['arrowup'])pitch+=.0006; if(keys['arrowdown'])pitch-=.0006;
+  if(keys['arrowleft'])roll+=.0012; if(keys['arrowright'])roll-=.0012;
+  if(keys['q'])plane.rotateY(.008); if(keys['e'])plane.rotateY(-.008);
+  if(keys['w'])speed=Math.min(8,speed+.02);
+  if(keys['s'])speed=Math.max(.6,speed-.02);
+  pitch*=.985; roll*=.985; // 自然復元
+  plane.rotateX(pitch); plane.rotateZ(roll);
+  // ロール中は旋回(バンクターン)
+  plane.rotateY(roll*.5);
+  plane.translateZ(-speed);
+  // 地面衝突ゆるめ処理
+  if(plane.position.y<30)plane.position.y=30;
+  if(plane.position.y>4000)plane.position.y=4000;
+}
+
+/* ================= HUD更新 ================= */
+const E=id=>document.getElementById(id);
+let blink=0;
+function hud(){
+  E('spd').textContent=(speed*60|0);
+  E('alt').textContent=(plane.position.y*3.28|0);
+  const h=(360-(plane.rotation.y*180/Math.PI))%360;
+  E('hdg').textContent=((h+360)%360|0);
+  const e=new THREE.Euler().setFromQuaternion(plane.quaternion,'YXZ');
+  E('horizonInner').style.transform=
+    `rotate(${-e.z*57.3}deg) translateY(${e.x*180}px)`;
+  blink++;
+  navL.intensity=navR.intensity=(blink%60<6)?3:0;
+}
+
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+(function loop(){
+  requestAnimationFrame(loop);
+  fly();hud();
+  renderer.render(scene,camera);
+})();
+</script>
+</body>
+</html>
